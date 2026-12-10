@@ -114,6 +114,12 @@ const mapAppointment = (r: Row): Appointment => ({
 export class SupabaseBookingRepository implements BookingRepository {
   constructor(private readonly db: SupabaseClient) {}
 
+  async getClinicBySlug(slug: string) {
+    const { data, error } = await this.db.from("clinics").select("*").eq("slug", slug).eq("active", true).maybeSingle();
+    if (error) fail(error);
+    return data ? mapClinic(data) : null;
+  }
+
   async getClinic(clinicId: string) {
     const { data, error } = await this.db.from("clinics").select("*").eq("id", clinicId).eq("active", true).maybeSingle();
     if (error) fail(error);

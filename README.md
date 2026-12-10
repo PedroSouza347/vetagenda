@@ -15,8 +15,8 @@ an LLM with tool calling, Resend (email), Twilio (SMS).
 | 2 | Database schema, RLS, anti-double-booking — [supabase/migrations](supabase/migrations), [seed](supabase/seed.sql) | done |
 | 3 | Availability engine + tests — [src/lib/availability](src/lib/availability) | done |
 | 4 | Assistant tools with JSON schemas + tests — [src/lib/assistant/tools](src/lib/assistant/tools), [src/lib/booking](src/lib/booking) | done |
-| 5 | Frontend: public page with text/voice chat, tutor flow, clinic dashboard | next |
-| 6 | Integrations: WhatsApp webhook, Google Calendar sync, reminder jobs | pending |
+| 5 | Frontend: public page with text/voice chat, phone verification, LGPD pages, clinic dashboard (agenda with drag-to-reschedule, manual booking, tutors, services, hours, hospitalizations, settings, conversations) — [src/app](src/app), assistant runtime in [src/lib/assistant](src/lib/assistant) | done |
+| 6 | Integrations: WhatsApp webhook, Google Calendar sync, reminder jobs | next |
 | 7 | Full setup guide for each integration | pending |
 
 ## How double booking is prevented
@@ -39,12 +39,21 @@ Requirements: Node.js 20+, Docker, [Supabase CLI](https://supabase.com/docs/guid
 ```sh
 npm install
 cp .env.example .env.local        # fill in the values (see comments in the file)
-supabase init                     # once, creates supabase/config.toml
-supabase start                    # local Postgres + Auth; prints the anon and service-role keys
-supabase db reset                 # applies migrations and seed.sql
-npm test                          # unit tests: availability engine and booking tools
+supabase start                    # local stack on ports 553xx (supabase/config.jsonc); applies migrations and seed.sql
+                                  # copy the printed anon and service-role keys into .env.local
+npm test                          # unit tests: availability engine, booking tools, assistant runtime
 npm run typecheck
+npm run dev                       # http://localhost:3000/c/demo (public page), /painel (dashboard)
 ```
+
+With `DEV_PHONE_VERIFICATION=true` (ignored in production) the phone check on
+the public page accepts the code `123456`, so you can test without Twilio. The
+assistant needs `ANTHROPIC_API_KEY`; without it the chat answers with a
+friendly error.
+
+Staff bookings and reschedules from the dashboard go through the same
+availability engine as the assistant; staff only skip the minimum lead time and
+the booking horizon.
 
 Demo data: clinic slug `demo`, admin login `admin@demo.vet` / `demo-admin-123`
 (local only), two vets, nine services, rooms and four hospital beds.

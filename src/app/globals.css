@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+/* Tokens: clinic paper, pine ink, mustard action, collar blue links, alert red. */
+@theme {
+  --color-paper: #f3f6f2;
+  --color-surface: #ffffff;
+  --color-ink: #14302c;
+  --color-ink-soft: #4a615c;
+  --color-line: #d5ded8;
+  --color-mustard: #e0a526;
+  --color-mustard-deep: #b98312;
+  --color-collar: #2d5b86;
+  --color-alert: #b4372b;
+  --color-ok: #2f7a4f;
+
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-atkinson), ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-body);
+    font-size: 17px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  a {
+    color: var(--color-collar);
+    text-underline-offset: 3px;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-collar);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Component utilities (Tailwind v4: @utility so they can be composed and used with variants). */
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-mustard text-ink hover:bg-mustard-deep;
+}
+@utility btn-quiet {
+  @apply btn border border-line bg-surface text-ink hover:border-ink-soft;
+}
+@utility btn-danger {
+  @apply btn border border-alert bg-surface text-alert hover:bg-alert hover:text-white;
+}
+@utility field {
+  @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-ink placeholder:text-ink-soft/70 focus:border-collar focus:outline-none;
+}
+@utility label {
+  @apply mb-1 block text-sm font-semibold text-ink;
+}
+@utility panel {
+  @apply rounded-xl border border-line bg-surface;
+}

@@ -169,11 +169,10 @@ export class BookingService {
     if (!pet || pet.tutorId !== p.tutorId) throw new BookingError("not_found", "pet");
     this.assertSurgeryAllowed(service, pet, p.startsAt, clinic.timezone);
 
-    let vetId = p.vetId;
-    if (p.actor === "assistant" || !vetId) {
-      const slot = await this.resolveSlot({ clinic, serviceId: service.id, startsAt: p.startsAt, vetId, now: p.now, actor: p.actor });
-      vetId = slot.vetId;
-    }
+    // The availability engine is the single source of truth for every actor; staff only skip the
+    // lead time and booking horizon that apply to the assistant.
+    const slot = await this.resolveSlot({ clinic, serviceId: service.id, startsAt: p.startsAt, vetId: p.vetId, now: p.now, actor: p.actor });
+    const vetId = slot.vetId;
 
     const status = p.actor === "staff" || clinic.autoConfirmAssistantBookings ? "confirmed" : "pending";
     return this.repo.bookAppointment({
@@ -210,8 +209,14 @@ export class BookingService {
     if (!pet) throw new BookingError("not_found", "pet");
     this.assertSurgeryAllowed(service, pet, p.newStartsAt, clinic.timezone);
 
-    let vetId = p.vetId;
-    if (p.actor === "assistant") {
+    let vetId: string;
+    if (p.actor === "staff") {
+      const slot = await this.resolveSlot({
+        clinic, serviceId: service.id, startsAt: p.newStartsAt, vetId: p.vetId ?? appt.vetId,
+        excludeAppointmentId: appt.id, now: p.now, actor: p.actor,
+      });
+      vetId = slot.vetId;
+    } else {
       // Prefer the same vet; fall back to any vet if the tutor did not ask for one.
       const preferred = p.vetId ?? appt.vetId;
       const slot = await this.resolveSlot({

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryBookingRepository } from "@/lib/booking/memory-repository";
+import { BookingService } from "@/lib/booking/service";
 import type { Clinic, Service } from "@/lib/booking/types";
 import { type ToolContext, type ToolResult, executeTool } from "./handlers";
 import { toolDefinitions } from "./schemas";
@@ -353,5 +354,42 @@ describe("create / reschedule / cancel", () => {
     await executeTool("create_appointment", { service_id: SVC_CONSULT, pet_id: petId, starts_at: "2026-12-14T08:00:00-03:00" }, ctx({ channel: "web_voice" }));
     await executeTool("create_appointment", { service_id: SVC_CONSULT, pet_id: petId, starts_at: "2026-12-14T09:00:00-03:00", vet_id: VET_A }, ctx({ channel: "whatsapp" }));
     expect(repo.appointments.map((a) => a.source)).toEqual(["assistant_voice", "whatsapp"]);
+  });
+});
+
+describe("staff bookings (dashboard) also go through the availability engine", () => {
+  beforeEach(() => {
+    repo = setup();
+  });
+
+  async function staffBook(startsAt: string, vetId = VET_A) {
+    const petId = await registerThor();
+    const pet = await repo.getPet(CLINIC, petId);
+    return new BookingService(repo).book({
+      clinicId: CLINIC, serviceId: SVC_CONSULT, vetId, tutorId: pet!.tutorId, petId,
+      startsAt: new Date(startsAt), source: "dashboard", now: NOW, actor: "staff",
+    });
+  }
+
+  it("books inside working hours, without the assistant's lead time, and confirms", async () => {
+    // 10:30 today is inside Bruno's hours and only 30 minutes from now.
+    const appt = await staffBook("2026-12-11T10:30:00-03:00", VET_B);
+    expect(appt.status).toBe("confirmed");
+  });
+
+  it("refuses a booking outside the vet's working hours", async () => {
+    await expect(staffBook(`${MONDAY}T11:00:00-03:00`, VET_A)).rejects.toMatchObject({ code: "outside_availability" });
+  });
+
+  it("refuses a reschedule into the vet's off hours and accepts one inside them", async () => {
+    const appt = await staffBook(`${MONDAY}T08:00:00-03:00`, VET_A);
+    const svc = new BookingService(repo);
+    await expect(
+      svc.reschedule({ clinicId: CLINIC, appointmentId: appt.id, newStartsAt: new Date(`${MONDAY}T12:30:00-03:00`), now: NOW, actor: "staff" }),
+    ).rejects.toMatchObject({ code: "outside_availability" });
+    const moved = await svc.reschedule({
+      clinicId: CLINIC, appointmentId: appt.id, newStartsAt: new Date(`${MONDAY}T11:00:00-03:00`), vetId: VET_B, now: NOW, actor: "staff",
+    });
+    expect(moved.vetId).toBe(VET_B);
   });
 });

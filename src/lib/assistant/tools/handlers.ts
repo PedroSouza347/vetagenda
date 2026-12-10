@@ -22,6 +22,8 @@ export interface ToolContext {
   /** E.164 phone proven by the channel (WhatsApp sender or SMS code). Null until verified. */
   verifiedPhone: string | null;
   channel: ConversationChannel;
+  /** True when the tutor accepted the privacy notice through the channel UI (web form). */
+  privacyConsentGiven?: boolean;
   repo: BookingRepository;
   now?: () => Date;
 }
@@ -159,7 +161,7 @@ const handlers: { [N in ToolName]: Handler<N> } = {
     let tutor = await ctx.repo.findTutorByPhone(ctx.clinicId, ctx.verifiedPhone);
     let tutorCreated = false;
     if (!tutor) {
-      if (input.privacy_consent !== true) throw new BookingError("consent_required");
+      if (input.privacy_consent !== true && ctx.privacyConsentGiven !== true) throw new BookingError("consent_required");
       if (!input.tutor_name) throw new BookingError("validation", "tutor_name_required");
       tutor = await ctx.repo.createTutor(ctx.clinicId, {
         phoneE164: ctx.verifiedPhone,
