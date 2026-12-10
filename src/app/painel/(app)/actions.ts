@@ -8,9 +8,11 @@ import { type DashboardContext, type Role, getDashboardContext, requireRole } fr
 import { BookingService } from "@/lib/booking/service";
 import { SupabaseBookingRepository } from "@/lib/booking/supabase-repository";
 import { BookingError } from "@/lib/booking/types";
+import { kickGoogleSync } from "@/lib/google/kick";
+import { revokeToken } from "@/lib/google/oauth";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { supabaseServer } from "@/lib/supabase/server";
-import { encryptSecret } from "@/lib/util/crypto";
+import { decryptSecret, encryptSecret } from "@/lib/util/crypto";
 import { formatDateTimeBR, toLocalISO } from "@/lib/util/format";
 import { normalizePhone } from "@/lib/util/phone";
 
@@ -91,6 +93,8 @@ export async function rescheduleAppointmentAction(input: {
       now: new Date(),
       actor: "staff",
     });
+    kickGoogleSync(ctx.clinicId);
+
     revalidatePath("/painel");
     return { ok: true, data: { label: formatDateTimeBR(updated.startsAt, ctx.timezone) } };
   } catch (e) {
@@ -117,6 +121,8 @@ export async function setAppointmentStatusAction(input: {
       const { error } = await supabase.from("appointments").update({ status: p.status }).eq("id", p.appointmentId);
       if (error) throw error;
     }
+    kickGoogleSync(ctx.clinicId);
+
     revalidatePath("/painel");
     return { ok: true };
   } catch (e) {
@@ -189,6 +195,8 @@ export async function bookAppointmentAction(input: {
       now: new Date(),
       actor: "staff",
     });
+    kickGoogleSync(ctx.clinicId);
+
     revalidatePath("/painel");
     return { ok: true, data: { id: appt.id } };
   } catch (e) {
@@ -319,6 +327,55 @@ export async function setSurgeryClearanceAction(input: { petId: string; until: s
           : { surgery_cleared_until: null, surgery_cleared_by: null, surgery_cleared_at: null },
       )
       .eq("id", p.petId);
+    if (error) throw error;
+    revalidatePath("/painel/tutores");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Staff turn reminders back on when the tutor asks; opting out happens through SAIR or the e-mail link. */
+export async function resumeRemindersAction(tutorId: string): Promise<ActionResult> {
+  try {
+    const id = z.uuid().parse(tutorId);
+    const ctx = await getDashboardContext();
+    const supabase = await supabaseServer();
+    const { error } = await supabase.from("tutors").update({ reminders_opt_out: false }).eq("clinic_id", ctx.clinicId).eq("id", id);
+    if (error) throw error;
+    revalidatePath("/painel/tutores");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function addVaccinationAction(input: {
+  petId: string;
+  vaccineName: string;
+  appliedOn: string;
+  boosterDueOn?: string;
+}): Promise<ActionResult> {
+  try {
+    const p = z
+      .object({
+        petId: z.uuid(),
+        vaccineName: z.string().trim().min(2).max(80),
+        appliedOn: z.iso.date(),
+        boosterDueOn: z.iso.date().optional(),
+      })
+      .refine((v) => !v.boosterDueOn || v.boosterDueOn > v.appliedOn, { path: ["boosterDueOn"] })
+      .parse(input);
+    const ctx = await getDashboardContext();
+    const supabase = await supabaseServer();
+    // The booster reminder is scheduled by a database trigger.
+    const { error } = await supabase.from("vaccinations").insert({
+      clinic_id: ctx.clinicId,
+      pet_id: p.petId,
+      vaccine_name: p.vaccineName,
+      applied_on: p.appliedOn,
+      booster_due_on: p.boosterDueOn ?? null,
+    });
     if (error) throw error;
     revalidatePath("/painel/tutores");
     return { ok: true };
@@ -661,6 +718,29 @@ export async function saveWhatsAppAction(input: {
       throw error;
     }
     revalidatePath("/painel/integracoes");
+    return { ok: true };
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+export async function disconnectGoogleAction(vetId: string): Promise<ActionResult> {
+  try {
+    const id = z.uuid().parse(vetId);
+    const ctx = await getDashboardContext();
+    if (!(ctx.role === "clinic_admin" || ctx.vetId === id)) throw new Error("Você não tem permissão para esta ação.");
+    const db = supabaseAdmin();
+    const { data: conn } = await db
+      .from("google_calendar_connections")
+      .select("refresh_token_enc")
+      .eq("clinic_id", ctx.clinicId)
+      .eq("vet_id", id)
+      .maybeSingle();
+    if (conn?.refresh_token_enc) await revokeToken(decryptSecret(conn.refresh_token_enc));
+    await db.from("google_calendar_connections").delete().eq("clinic_id", ctx.clinicId).eq("vet_id", id);
+    await db.from("external_busy_blocks").delete().eq("clinic_id", ctx.clinicId).eq("vet_id", id).eq("source", "google");
+    revalidatePath("/painel/integracoes");
+    revalidatePath("/painel/horarios");
     return { ok: true };
   } catch (e) {
     return fail(e);

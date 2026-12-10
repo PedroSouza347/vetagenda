@@ -1,9 +1,11 @@
 import { DateTime } from "luxon";
 import { getDashboardContext } from "@/lib/auth/dashboard";
 import { supabaseServer } from "@/lib/supabase/server";
+import { type CalendarConnection, GoogleConnectionRow, GoogleResultBanner } from "../integracoes/google-connection";
 import { ExceptionsEditor, WeeklyHoursEditor } from "./hours-editor";
 
-export default async function HoursPage() {
+export default async function HoursPage({ searchParams }: { searchParams: Promise<{ google?: string }> }) {
+  const { google } = await searchParams;
   const ctx = await getDashboardContext();
   const supabase = await supabaseServer();
   const [{ data: vets }, { data: rules }, { data: exceptions }] = await Promise.all([
@@ -18,6 +20,8 @@ export default async function HoursPage() {
   ]);
   const fmt = (iso: string) => DateTime.fromISO(iso, { zone: ctx.timezone }).toFormat("dd/MM/yyyy HH:mm");
   const admin = ctx.role === "clinic_admin";
+  const ownVet = (vets ?? []).find((v) => v.id === ctx.vetId);
+  const { data: calendars } = ownVet && !admin ? await supabase.rpc("get_calendar_connections", { p_clinic_id: ctx.clinicId }) : { data: null };
 
   return (
     <div className="max-w-4xl space-y-10">
@@ -43,6 +47,23 @@ export default async function HoursPage() {
           <p className="panel p-4">Só o administrador da clínica altera o expediente semanal. Você pode registrar suas folgas abaixo.</p>
         )}
       </section>
+
+      {ownVet && !admin && (
+        <section>
+          <h2 className="mb-3 text-2xl font-bold">Minha Google Agenda</h2>
+          <p className="mb-3 max-w-prose text-ink-soft">
+            Seus agendamentos aparecem na sua Google Agenda, e seus compromissos pessoais bloqueiam esses horários aqui.
+          </p>
+          <GoogleResultBanner code={google} />
+          <ul className="panel">
+            <GoogleConnectionRow
+              vet={ownVet}
+              connection={((calendars ?? []) as CalendarConnection[]).find((c) => c.vet_id === ownVet.id)}
+              timezone={ctx.timezone}
+            />
+          </ul>
+        </section>
+      )}
 
       <section>
         <h2 className="mb-3 text-2xl font-bold">Feriados, folgas e horários extras</h2>

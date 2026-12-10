@@ -45,8 +45,10 @@ export default async function PrivacyPage({ params }: { params: Promise<{ slug: 
         <section>
           <h2>Com quem compartilhamos</h2>
           <p>
-            Com os serviços necessários para funcionar: hospedagem e banco de dados, envio de SMS, e-mail e WhatsApp, e o
-            provedor de inteligência artificial que processa as mensagens do assistente.
+            Com os serviços necessários para funcionar: hospedagem e banco de dados, envio de SMS e verificação de
+            telefone (Twilio), e-mail (Resend), WhatsApp (Meta) e o provedor de inteligência artificial que processa as
+            mensagens do assistente (Anthropic). Se o veterinário usa a Google Agenda, o nome do pet, o serviço, o
+            primeiro nome do tutor e o motivo da consulta aparecem como compromisso na agenda dele.
           </p>
         </section>
         <section>

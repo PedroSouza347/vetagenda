@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { anthropicModelClient, runAssistantTurn } from "@/lib/assistant/runtime";
+import { kickGoogleSync } from "@/lib/google/kick";
 import { currentConversation, jsonError, publicContext } from "@/lib/public/context";
 import { rateLimit } from "@/lib/rate-limit";
 
@@ -53,5 +54,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
     if (tutor) await conversations.update(clinic.id, conversation.id, { tutorId: tutor.id });
   }
 
+  if (out.toolCalls.some((t) => t.ok && ["create_appointment", "reschedule_appointment", "cancel_appointment"].includes(t.name))) {
+    kickGoogleSync(clinic.id);
+  }
   return NextResponse.json({ reply: out.reply, needsVerification: out.needsVerification });
 }

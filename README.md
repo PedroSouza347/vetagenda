@@ -16,8 +16,8 @@ an LLM with tool calling, Resend (email), Twilio (SMS).
 | 3 | Availability engine + tests — [src/lib/availability](src/lib/availability) | done |
 | 4 | Assistant tools with JSON schemas + tests — [src/lib/assistant/tools](src/lib/assistant/tools), [src/lib/booking](src/lib/booking) | done |
 | 5 | Frontend: public page with text/voice chat, phone verification, LGPD pages, clinic dashboard (agenda with drag-to-reschedule, manual booking, tutors, services, hours, hospitalizations, settings, conversations) — [src/app](src/app), assistant runtime in [src/lib/assistant](src/lib/assistant) | done |
-| 6 | Integrations: WhatsApp webhook, Google Calendar sync, reminder jobs | next |
-| 7 | Full setup guide for each integration | pending |
+| 6 | Integrations: WhatsApp webhook, Google Calendar two-way sync, reminders by email/SMS/WhatsApp with opt-out — [src/lib/whatsapp](src/lib/whatsapp), [src/lib/google](src/lib/google), [src/lib/reminders](src/lib/reminders), [migration 5](supabase/migrations/20261210000005_integrations.sql) | done |
+| 7 | Full setup guide for each integration | next |
 
 ## How double booking is prevented
 
@@ -41,7 +41,7 @@ npm install
 cp .env.example .env.local        # fill in the values (see comments in the file)
 supabase start                    # local stack on ports 553xx (supabase/config.jsonc); applies migrations and seed.sql
                                   # copy the printed anon and service-role keys into .env.local
-npm test                          # unit tests: availability engine, booking tools, assistant runtime
+npm test                          # unit tests: availability engine, booking tools, assistant runtime, integrations
 npm run typecheck
 npm run dev                       # http://localhost:3000/c/demo (public page), /painel (dashboard)
 ```
@@ -57,6 +57,26 @@ the booking horizon.
 
 Demo data: clinic slug `demo`, admin login `admin@demo.vet` / `demo-admin-123`
 (local only), two vets, nine services, rooms and four hospital beds.
+
+## Integrations
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET/POST /api/webhooks/whatsapp` | Meta webhook: verify-token handshake, `X-Hub-Signature-256` check, one assistant conversation per sender (12h idle window), `SAIR` opt-out, idempotent by message id |
+| `POST /api/webhooks/twilio/sms` | Inbound SMS (signature-checked): `SAIR` opts the number out of reminders |
+| `GET /api/integrations/google/start?vet=` · `/callback` | Per-vet Google OAuth (signed state bound to a cookie nonce, offline access); tokens stored encrypted |
+| `GET /api/cron/reminders` | Sends due reminders (claims each row first; retries transient failures up to 3 times) |
+| `GET /api/cron/google` | Pushes changed appointments to each vet's calendar and refreshes busy blocks from it; marks revoked access |
+| `/lembretes/sair?t=` | Signed opt-out page linked from reminder emails (POST to confirm) |
+
+Cron endpoints require `Authorization: Bearer $CRON_SECRET`; [vercel.json](vercel.json)
+schedules them on Vercel. Reminders are created by database triggers (24h and 2h
+before by default, configurable per clinic; vaccine boosters 7 days before the due
+date), so every write path schedules them the same way. Trigger tests:
+
+```sh
+docker exec -i supabase_db_<project> psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/reminder_triggers.sql
+```
 
 ## Environment variables
 
