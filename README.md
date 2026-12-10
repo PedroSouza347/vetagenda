@@ -1,0 +1,83 @@
+# VetAgenda
+
+Multi-tenant scheduling platform for veterinary clinics in Brazil. Pet owners
+(tutores) book, reschedule and cancel appointments through an AI assistant on
+the clinic's public page (text and voice) and on WhatsApp.
+
+Stack: Next.js (App Router) + TypeScript, Supabase (Postgres, Auth, RLS),
+an LLM with tool calling, Resend (email), Twilio (SMS).
+
+## Status
+
+| Step | Content | State |
+| --- | --- | --- |
+| 1 | Architecture overview — [docs/architecture.md](docs/architecture.md) | done |
+| 2 | Database schema, RLS, anti-double-booking — [supabase/migrations](supabase/migrations), [seed](supabase/seed.sql) | done |
+| 3 | Availability engine + tests — [src/lib/availability](src/lib/availability) | done |
+| 4 | Assistant tools with JSON schemas + tests — [src/lib/assistant/tools](src/lib/assistant/tools), [src/lib/booking](src/lib/booking) | done |
+| 5 | Frontend: public page with text/voice chat, tutor flow, clinic dashboard | next |
+| 6 | Integrations: WhatsApp webhook, Google Calendar sync, reminder jobs | pending |
+| 7 | Full setup guide for each integration | pending |
+
+## How double booking is prevented
+
+1. The availability engine (`computeAvailability`) only offers slots that respect
+   working hours, exceptions, service duration plus buffers, room capacity,
+   existing appointments and external calendar busy blocks.
+2. `create_appointment` re-runs the engine for the requested start time.
+3. The insert goes through the `book_appointment` SQL function, which takes a
+   per-vet advisory lock, checks external busy blocks and block exceptions, and
+   picks a free room.
+4. `EXCLUDE USING gist` constraints on `appointments` (vet and room) and
+   `hospitalizations` (bed) reject any overlap that still gets through, including
+   direct inserts. The error (`23P01`) is mapped to `slot_taken`.
+
+## Running locally
+
+Requirements: Node.js 20+, Docker, [Supabase CLI](https://supabase.com/docs/guides/cli).
+
+```sh
+npm install
+cp .env.example .env.local        # fill in the values (see comments in the file)
+supabase init                     # once, creates supabase/config.toml
+supabase start                    # local Postgres + Auth; prints the anon and service-role keys
+supabase db reset                 # applies migrations and seed.sql
+npm test                          # unit tests: availability engine and booking tools
+npm run typecheck
+```
+
+Demo data: clinic slug `demo`, admin login `admin@demo.vet` / `demo-admin-123`
+(local only), two vets, nine services, rooms and four hospital beds.
+
+## Environment variables
+
+All variables are documented in [.env.example](.env.example). Secrets never use
+the `NEXT_PUBLIC_` prefix and are read only by server code. Tokens stored in the
+database (WhatsApp, Google) are encrypted with `APP_ENCRYPTION_KEY`
+(AES-256-GCM, [src/lib/util/crypto.ts](src/lib/util/crypto.ts)).
+
+## Assistant tools
+
+Defined with zod in [schemas.ts](src/lib/assistant/tools/schemas.ts); the JSON
+Schema sent to the model is generated from the same definitions
+(`toolDefinitions()`). All calls go through `executeTool(name, input, ctx)`:
+
+| Tool | Purpose |
+| --- | --- |
+| `get_clinic_info` | Clinic data and services (duration, BRL price, preparation) |
+| `find_tutor_by_phone` | Tutor and pets for the verified phone |
+| `register_tutor_and_pet` | New tutor (requires privacy consent) and/or new pet |
+| `check_availability` | Free slots; for surgery, requires a cleared pet or suggests a pre-surgical consultation |
+| `create_appointment` | Books a slot returned by `check_availability` |
+| `reschedule_appointment` | Moves one of the tutor's appointments |
+| `cancel_appointment` | Cancels one of the tutor's appointments |
+| `list_tutor_appointments` | Upcoming (or all) appointments of the tutor |
+
+The tutor is never a tool argument. The tool context carries the phone verified
+by the channel (WhatsApp sender, or SMS code on the web), and every handler
+resolves the tutor from it. Hospitalizations have no tool: staff create them in
+the dashboard.
+
+## Scope of this version
+
+Not included: payments, medical records (prontuário), prescriptions.
