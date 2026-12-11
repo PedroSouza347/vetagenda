@@ -34,9 +34,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
             </NavLink>
           ))}
         </nav>
-        <div className="hidden space-y-2 px-5 py-6 text-sm md:block">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 pb-4 text-sm md:block md:space-y-2 md:py-6">
           <Link href={`/c/${ctx.clinicSlug}`} className="block text-paper/80" target="_blank">
             Abrir página pública
+          </Link>
+          <Link href="/painel/conta" className="block text-paper/80">
+            Minha conta
           </Link>
           <form action={signOutAction}>
             <button type="submit" className="text-paper/80 underline">

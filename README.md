@@ -17,7 +17,9 @@ an LLM with tool calling, Resend (email), Twilio (SMS).
 | 4 | Assistant tools with JSON schemas + tests — [src/lib/assistant/tools](src/lib/assistant/tools), [src/lib/booking](src/lib/booking) | done |
 | 5 | Frontend: public page with text/voice chat, phone verification, LGPD pages, clinic dashboard (agenda with drag-to-reschedule, manual booking, tutors, services, hours, hospitalizations, settings, conversations) — [src/app](src/app), assistant runtime in [src/lib/assistant](src/lib/assistant) | done |
 | 6 | Integrations: WhatsApp webhook, Google Calendar two-way sync, reminders by email/SMS/WhatsApp with opt-out — [src/lib/whatsapp](src/lib/whatsapp), [src/lib/google](src/lib/google), [src/lib/reminders](src/lib/reminders), [migration 5](supabase/migrations/20261210000005_integrations.sql) | done |
-| 7 | Full setup guide for each integration | next |
+| 7 | Setup guide for production and every integration — [docs/setup.md](docs/setup.md); clinic onboarding script — [scripts/create-clinic.mjs](scripts/create-clinic.mjs) | done |
+
+To deploy and connect the integrations, follow [docs/setup.md](docs/setup.md).
 
 ## How double booking is prevented
 
