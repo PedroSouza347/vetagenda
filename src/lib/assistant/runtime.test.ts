@@ -117,19 +117,49 @@ describe("runAssistantTurn", () => {
       { model, conversations: store, repo: repo() },
     );
     expect(out.reply).toContain("+5511999990000");
-    expect(rows.filter((r) => r.raw).at(-1)!.role).toBe("assistant");
+    const last = rows.filter((r) => r.raw).at(-1)!;
+    expect(last).toMatchObject({ role: "assistant", content: out.reply });
+    expect(last.raw).toHaveLength(1); // the API rejects empty messages on replay
   });
 
-  it("drops a half-finished tool exchange when the model call fails", async () => {
+  it("keeps a finished tool exchange on record when a later model call fails", async () => {
     const { rows, store } = memoryConversations();
     const { model } = scripted([
       message([{ type: "tool_use", id: "tu_1", name: "get_clinic_info", input: {} } as Anthropic.Beta.BetaToolUseBlock], "tool_use"),
     ]);
-    const out = await runAssistantTurn(
-      { clinic, conversationId: "c", channel: "web_text", modality: "text", verifiedPhone: null, privacyConsentGiven: false, userText: "Oi" },
-      { model, conversations: store, repo: repo() },
-    );
+    const base = { clinic, conversationId: "c", channel: "web_text" as const, modality: "text" as const, verifiedPhone: null, privacyConsentGiven: false };
+    const out = await runAssistantTurn({ ...base, userText: "Oi" }, { model, conversations: store, repo: repo() });
     expect(out.reply).toMatch(/problema técnico/);
-    expect(rows.map((r) => r.role)).toEqual(["user", "assistant"]);
+    expect(rows.map((r) => r.role)).toEqual(["user", "assistant", "tool", "tool", "assistant"]);
+
+    // The next turn replays it: every tool_use is followed by its result.
+    const next = scripted([message([{ type: "text", text: "Pronto.", citations: null } as Anthropic.Beta.BetaTextBlock], "end_turn")]);
+    await runAssistantTurn({ ...base, userText: "E agora?" }, { model: next.model, conversations: store, repo: repo() });
+    const msgs = next.requests[0]!.messages;
+    expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "user"]);
+    expect(msgs[2]!.content).toMatchObject([{ type: "tool_result", tool_use_id: "tu_1" }]);
+  });
+
+  it("does not ask the tutor to repeat a booking that went through", async () => {
+    const { rows, store } = memoryConversations();
+    const r = repo();
+    const phone = "+5511988887777";
+    const now = new Date("2026-12-11T10:00:00-03:00");
+    const tutor = await r.createTutor(clinic.id, { phoneE164: phone, name: "Carla", email: null, privacyNoticeVersion: "2026-01", remindersConsent: true, channel: "web_text" });
+    const start = new Date("2026-12-14T10:00:00-03:00");
+    r.appointments.push({
+      id: "66666666-6666-4666-8666-666666666666", clinicId: clinic.id, tutorId: tutor.id, petId: "p", vetId: "v", serviceId: "s", resourceId: null,
+      startsAt: start, endsAt: new Date(start.getTime() + 1_800_000), blockedStart: start, blockedEnd: new Date(start.getTime() + 1_800_000), status: "confirmed",
+    } as never);
+    const { model } = scripted([
+      message([{ type: "tool_use", id: "tu_1", name: "cancel_appointment", input: { appointment_id: "66666666-6666-4666-8666-666666666666" } } as Anthropic.Beta.BetaToolUseBlock], "tool_use"),
+    ]);
+    const out = await runAssistantTurn(
+      { clinic, conversationId: "c", channel: "web_text", modality: "text", verifiedPhone: phone, privacyConsentGiven: true, userText: "Pode cancelar", now },
+      { model, conversations: store, repo: r },
+    );
+    expect(out.toolCalls).toEqual([{ name: "cancel_appointment", ok: true }]);
+    expect(out.reply).toMatch(/Não precisa pedir de novo/);
+    expect(rows.some((m) => m.toolName === "cancel_appointment")).toBe(true);
   });
 });
