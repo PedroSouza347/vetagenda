@@ -119,6 +119,9 @@ export async function setAppointmentStatusAction(input: {
     } else {
       const supabase = await supabaseServer();
       const { error } = await supabase.from("appointments").update({ status: p.status }).eq("id", p.appointmentId);
+      if (error?.message === "appointment_is_closed") {
+        return { ok: false, error: "Esse agendamento já foi encerrado. Atualize a página." };
+      }
       if (error) throw error;
     }
     kickGoogleSync(ctx.clinicId);

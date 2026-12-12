@@ -3,6 +3,12 @@
 -- Everything runs in one transaction that is rolled back.
 begin;
 
+-- The seeded holidays could fall on the dates used below.
+delete from availability_exceptions where clinic_id = 'c0000000-0000-4000-8000-000000000001';
+
+-- Known settings, whatever was changed in the local dashboard.
+update clinics set notify_on_confirmation = true, reminder_offsets_minutes = '{1440,120}' where id = 'c0000000-0000-4000-8000-000000000001';
+update clinic_integrations set whatsapp_enabled = false, email_enabled = true where clinic_id = 'c0000000-0000-4000-8000-000000000001';
 insert into clinic_integrations (clinic_id, sms_enabled) values ('c0000000-0000-4000-8000-000000000001', true)
   on conflict (clinic_id) do update set sms_enabled = true;
 

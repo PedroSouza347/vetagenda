@@ -76,11 +76,22 @@ Cron endpoints require `Authorization: Bearer $CRON_SECRET`; [vercel.json](verce
 schedules them on Vercel. Reminders are created by database triggers (a
 confirmation when an appointment is confirmed or moved, 24h and 2h
 before by default, configurable per clinic; vaccine boosters 7 days before the due
-date), so every write path schedules them the same way. Trigger tests:
+date), so every write path schedules them the same way.
+
+## Database tests
 
 ```sh
+docker exec -i supabase_db_<project> psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/tenant_isolation.sql
 docker exec -i supabase_db_<project> psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/reminder_triggers.sql
 ```
+
+[tenant_isolation.sql](supabase/tests/tenant_isolation.sql) acts as signed-in
+users of two clinics calling the Supabase API directly. It tries to read and
+change every table across clinics, checks the limits of each role, and fails
+when a new table has no RLS or no test data. Both scripts roll back what they do.
+
+[GitHub Actions](.github/workflows/ci.yml) runs them on every push and pull
+request, with the type check, the unit tests and the build.
 
 ## Environment variables
 
