@@ -144,8 +144,8 @@ export function ChatPanel({ slug, clinicName }: { slug: string; clinicName: stri
             <p
               className={
                 m.role === "user"
-                  ? "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-ink px-4 py-2 text-paper"
-                  : "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-paper px-4 py-2"
+                  ? "max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm bg-ink px-4 py-2 text-paper"
+                  : "max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-bl-sm bg-paper px-4 py-2"
               }
             >
               <span className="sr-only">{m.role === "user" ? "Você: " : "Assistente: "}</span>
@@ -195,7 +195,7 @@ export function ChatPanel({ slug, clinicName }: { slug: string; clinicName: stri
             ref={inputRef}
             rows={1}
             className="field max-h-32 min-h-11 flex-1 resize-none"
-            placeholder={voice.supported ? "Escreva ou segure o microfone para falar" : "Escreva sua mensagem"}
+            placeholder={voice.supported ? "Escreva ou fale" : "Escreva sua mensagem"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKeyDown}
