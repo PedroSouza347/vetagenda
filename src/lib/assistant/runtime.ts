@@ -12,11 +12,14 @@ import { toolDefinitions } from "./tools/schemas";
  * Manual tool loop on the Messages API: every tool call is validated by
  * executeTool and logged, and the model can only touch data through those tools.
  * The full content of every message (thinking, tool_use, tool_result) is stored
- * and replayed unchanged, so the history is append-only.
+ * and replayed unchanged, so the history is append-only. It is saved as the turn
+ * goes: a booking stays on record even when a later model call fails.
  */
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
 const MAX_MODEL_CALLS = 8;
+/** Tools that change the agenda: after one succeeds, the tutor must not be told to start over. */
+const AGENDA_CHANGES = new Set(["create_appointment", "reschedule_appointment", "cancel_appointment"]);
 
 type Effort = "low" | "medium" | "high";
 
@@ -90,9 +93,15 @@ export async function runAssistantTurn(input: TurnInput, deps: TurnDeps): Promis
     ],
   };
   const messages: Anthropic.Beta.BetaMessageParam[] = [...history, userMessage];
-  const pending: AppendMessage[] = [
+  // The stored history must end with an assistant turn so the next user turn can follow it.
+  let endsWithAssistant = false;
+  const save = async (batch: AppendMessage[]) => {
+    await deps.conversations.append(clinic.id, input.conversationId, batch);
+    endsWithAssistant = batch.filter((m) => m.raw !== null).at(-1)?.role === "assistant";
+  };
+  await save([
     { role: "user", content: input.userText, raw: userMessage.content as Anthropic.Beta.BetaContentBlockParam[], modality: input.modality },
-  ];
+  ]);
 
   const tools = toolDefinitions() as Anthropic.Beta.BetaTool[];
   const system: Anthropic.Beta.BetaTextBlockParam[] = [
@@ -126,23 +135,22 @@ export async function runAssistantTurn(input: TurnInput, deps: TurnDeps): Promis
         cache_control: { type: "ephemeral" },
       });
 
-      const assistantMessage: Anthropic.Beta.BetaMessageParam = { role: "assistant", content: response.content };
-      messages.push(assistantMessage);
-      pending.push({
-        role: "assistant",
-        content: textOf(response.content) || null,
-        raw: response.content as Anthropic.Beta.BetaContentBlockParam[],
-        modality: input.modality,
-      });
-
       if (response.stop_reason === "refusal") {
+        // Not stored: the content may be empty or cut short. The reply below takes its place.
         reply = `Não consigo ajudar com isso por aqui. Para falar com a equipe, ligue para ${clinic.phoneE164 ?? "a clínica"}.`;
         break;
       }
 
+      const assistantRow: AppendMessage = {
+        role: "assistant",
+        content: textOf(response.content) || null,
+        raw: response.content as Anthropic.Beta.BetaContentBlockParam[],
+        modality: input.modality,
+      };
       const toolUses = response.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
       if (response.stop_reason !== "tool_use" || toolUses.length === 0) {
         reply = textOf(response.content);
+        if (reply) await save([assistantRow]);
         break;
       }
 
@@ -160,28 +168,29 @@ export async function runAssistantTurn(input: TurnInput, deps: TurnDeps): Promis
           is_error: !r.ok,
         };
       });
-      messages.push({ role: "user", content: resultBlocks });
-      pending.push({ role: "tool", content: null, raw: resultBlocks });
-      // Readable log rows for the dashboard (not replayed to the model).
-      toolUses.forEach((t, i) =>
-        pending.push({ role: "tool", content: null, raw: null, toolName: t.name, toolInput: t.input, toolOutput: results[i] }),
-      );
+      messages.push({ role: "assistant", content: response.content }, { role: "user", content: resultBlocks });
+      // One insert, so a tool call is never stored without its result.
+      await save([
+        assistantRow,
+        { role: "tool", content: null, raw: resultBlocks },
+        // Readable log rows for the dashboard (not replayed to the model).
+        ...toolUses.map((t, i): AppendMessage => ({
+          role: "tool", content: null, raw: null, toolName: t.name, toolInput: t.input, toolOutput: results[i],
+        })),
+      ]);
     }
   } catch (error) {
-    console.error("[assistant] model call failed", error);
-    reply = "Tive um problema técnico agora. Pode tentar de novo em instantes?";
-    // Keep only the user message: a half-finished tool exchange cannot be replayed.
-    pending.splice(1);
+    console.error("[assistant] turn failed", error);
+    reply = toolCalls.some((t) => t.ok && AGENDA_CHANGES.has(t.name))
+      ? "Sua alteração na agenda foi feita, mas tive um problema técnico para enviar os detalhes. Não precisa pedir de novo: em instantes, me pergunte pelos seus agendamentos para conferir."
+      : "Tive um problema técnico agora. Pode tentar de novo em instantes?";
+    endsWithAssistant = false;
   }
 
   if (!reply) reply = "Pode repetir, por favor? Não consegui concluir sua solicitação.";
 
-  // The stored history must end with an assistant turn so the next user turn can follow it.
-  const lastRaw = [...pending].reverse().find((m) => m.raw !== null);
-  if (lastRaw && lastRaw.role !== "assistant") {
-    pending.push({ role: "assistant", content: reply, raw: [{ type: "text", text: reply }], modality: input.modality });
+  if (!endsWithAssistant) {
+    await save([{ role: "assistant", content: reply, raw: [{ type: "text", text: reply }], modality: input.modality }]);
   }
-
-  await deps.conversations.append(clinic.id, input.conversationId, pending);
   return { reply, needsVerification, toolCalls };
 }
