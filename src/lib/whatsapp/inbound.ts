@@ -8,7 +8,8 @@ import { runGoogleSync } from "@/lib/google/sync";
 import { SendError, type WhatsAppSender, sendWhatsAppText } from "@/lib/notify/senders";
 import { rateLimit } from "@/lib/rate-limit";
 import { decryptSecret } from "@/lib/util/crypto";
-import { type InboundWhatsAppMessage, isOptOutKeyword, phoneFromWhatsAppId } from "./webhook";
+import { drainQueue, type InboundQueue, type QueuedMessage, readBatch } from "./queue";
+import { type InboundWhatsAppMessage, phoneFromWhatsAppId } from "./webhook";
 
 /** A conversation on WhatsApp continues while messages keep coming within this window. */
 const IDLE_WINDOW_MS = 12 * 60 * 60 * 1000;
@@ -27,50 +28,81 @@ export async function loadWhatsAppSender(db: SupabaseClient, phoneNumberId: stri
   };
 }
 
-/** Handles one inbound message end to end. Safe to call more than once per message id. */
-export async function handleWhatsAppMessage(db: SupabaseClient, msg: InboundWhatsAppMessage): Promise<void> {
-  const target = await loadWhatsAppSender(db, msg.phoneNumberId);
-  if (!target) return;
-  const { clinicId, sender } = target;
+/** A person with messages waiting at a clinic. */
+export interface WaitingSender {
+  clinicId: string;
+  sender: WhatsAppSender;
+  from: string;
+}
 
-  // Idempotency: Meta retries deliveries; the first insert wins.
-  const { error: dupError } = await db.from("whatsapp_inbound_messages").insert({ message_id: msg.messageId, clinic_id: clinicId });
-  if (dupError) {
-    if (dupError.code === "23505") return;
-    throw dupError;
+/**
+ * Stores the messages of a webhook delivery, before it is acknowledged, and returns
+ * who is waiting for an answer. Safe to call more than once per message id.
+ */
+export async function enqueueWhatsAppMessages(db: SupabaseClient, messages: InboundWhatsAppMessage[]): Promise<WaitingSender[]> {
+  const waiting = new Map<string, WaitingSender>();
+  for (const msg of messages) {
+    const target = await loadWhatsAppSender(db, msg.phoneNumberId);
+    if (!target) continue;
+    // Idempotency: Meta retries deliveries; the first insert wins.
+    const { error } = await db
+      .from("whatsapp_inbound_messages")
+      .insert({ message_id: msg.messageId, clinic_id: target.clinicId, sender: msg.from, body: msg.text });
+    if (error && error.code !== "23505") throw error;
+    waiting.set(`${target.clinicId}:${msg.from}`, { ...target, from: msg.from });
   }
+  return [...waiting.values()];
+}
 
+/** Answers everything a sender has waiting, unless another worker is already doing it. */
+export async function answerWhatsAppSender(db: SupabaseClient, to: WaitingSender): Promise<void> {
+  const queue: InboundQueue = {
+    async claim() {
+      const { data, error } = await db.rpc("claim_whatsapp_messages", { p_clinic_id: to.clinicId, p_sender: to.from });
+      if (error) throw error;
+      return ((data ?? []) as Array<{ message_id: string; body: string | null }>).map((m) => ({ id: m.message_id, text: m.body }));
+    },
+    async complete(ids) {
+      const { error } = await db.rpc("complete_whatsapp_messages", { p_clinic_id: to.clinicId, p_message_ids: ids });
+      if (error) throw error;
+    },
+  };
+  await drainQueue(queue, (batch) => answerBatch(db, to, batch));
+}
+
+async function answerBatch(db: SupabaseClient, { clinicId, sender, from }: WaitingSender, batch: QueuedMessage[]): Promise<void> {
   const repo = new SupabaseBookingRepository(db);
   const clinic = await repo.getClinic(clinicId);
   if (!clinic) return;
-  const phone = phoneFromWhatsAppId(msg.from);
-  const reply = (text: string) => sendWhatsAppText(sender, msg.from, text);
+  const phone = phoneFromWhatsAppId(from);
+  const reply = (text: string) => sendWhatsAppText(sender, from, text);
 
-  if (!msg.text) {
+  const { optOut, text, onlyMedia } = readBatch(batch);
+  if (onlyMedia) {
     await reply("Por enquanto consigo ler apenas mensagens de texto. Pode escrever o que precisa?");
     return;
   }
 
   const tutor = await repo.findTutorByPhone(clinicId, phone);
 
-  if (isOptOutKeyword(msg.text)) {
+  if (optOut) {
     if (tutor) await db.from("tutors").update({ reminders_opt_out: true }).eq("clinic_id", clinicId).eq("id", tutor.id);
     await reply(`Pronto, você não vai mais receber lembretes da ${clinic.name}. Se mudar de ideia, é só falar com a clínica.`);
-    return;
+    if (!text) return;
   }
 
   // The tutor wrote to the clinic on WhatsApp: record the opt-in for WhatsApp reminders.
   if (tutor) await db.from("tutors").update({ whatsapp_opt_in: true }).eq("clinic_id", clinicId).eq("id", tutor.id).eq("whatsapp_opt_in", false);
 
-  if (!rateLimit(`wa:${clinicId}:${msg.from}`, 15, 60_000)) {
+  if (!rateLimit(`wa:${clinicId}:${from}`, 15, 60_000)) {
     await reply("Recebi muitas mensagens seguidas. Aguarde um instante e envie de novo, por favor.");
     return;
   }
 
   const conversations = new ConversationStore(db);
   const conversation =
-    (await conversations.findRecentByExternalRef(clinicId, msg.from, IDLE_WINDOW_MS)) ??
-    (await conversations.create(clinicId, "whatsapp", { verifiedPhone: phone, externalRef: msg.from }));
+    (await conversations.findRecentByExternalRef(clinicId, from, IDLE_WINDOW_MS)) ??
+    (await conversations.create(clinicId, "whatsapp", { verifiedPhone: phone, externalRef: from }));
   if (tutor && !conversation.tutorId) await conversations.update(clinicId, conversation.id, { tutorId: tutor.id });
 
   const out = await runAssistantTurn(
@@ -82,7 +114,7 @@ export async function handleWhatsAppMessage(db: SupabaseClient, msg: InboundWhat
       // On WhatsApp the sender's number is the identity, verified by Meta.
       verifiedPhone: phone,
       privacyConsentGiven: conversation.privacyConsentAt !== null,
-      userText: msg.text.slice(0, 2000),
+      userText: text.slice(0, 4000),
     },
     {
       model: anthropicModelClient(),

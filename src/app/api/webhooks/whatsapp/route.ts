@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { handleWhatsAppMessage } from "@/lib/whatsapp/inbound";
+import { answerWhatsAppSender, enqueueWhatsAppMessages } from "@/lib/whatsapp/inbound";
 import { parseWhatsAppWebhook, verifyWhatsAppSignature } from "@/lib/whatsapp/webhook";
 
 export const maxDuration = 120;
@@ -27,17 +27,19 @@ export async function POST(req: Request) {
     return new NextResponse("Bad request", { status: 400 });
   }
   const messages = parseWhatsAppWebhook(payload);
+  const db = supabaseAdmin();
+  // Stored first: if this fails, the error status makes Meta deliver the messages again.
+  const waiting = await enqueueWhatsAppMessages(db, messages);
 
-  // Acknowledge at once (Meta retries slow webhooks) and answer after the response.
-  after(async () => {
-    const db = supabaseAdmin();
-    for (const msg of messages) {
-      try {
-        await handleWhatsAppMessage(db, msg);
-      } catch (e) {
-        console.error("whatsapp message failed", { messageId: msg.messageId, error: e instanceof Error ? e.message : e });
-      }
-    }
-  });
+  // Acknowledge now (Meta retries slow webhooks) and answer after the response.
+  after(() =>
+    Promise.all(
+      waiting.map((to) =>
+        answerWhatsAppSender(db, to).catch((e) =>
+          console.error("whatsapp answer failed", { clinicId: to.clinicId, error: e instanceof Error ? e.message : e }),
+        ),
+      ),
+    ),
+  );
   return NextResponse.json({ received: messages.length });
 }
