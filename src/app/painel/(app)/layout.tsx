@@ -17,7 +17,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
     { href: "/painel/internacoes", label: "Internações" },
     ...(ctx.role !== "veterinarian" ? [{ href: "/painel/conversas", label: "Conversas" }] : []),
     { href: "/painel/horarios", label: "Horários" },
-    ...(admin ? [{ href: "/painel/servicos", label: "Serviços" }, { href: "/painel/integracoes", label: "Clínica e integrações" }] : []),
+    ...(admin ? [{ href: "/painel/servicos", label: "Serviços" }, { href: "/painel/equipe", label: "Equipe e salas" }, { href: "/painel/integracoes", label: "Clínica e integrações" }] : []),
   ];
 
   return (

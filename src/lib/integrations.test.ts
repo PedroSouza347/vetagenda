@@ -1,9 +1,9 @@
 import { createHmac } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { APPOINTMENT_MARKER, busyBlocksFromEvents, eventFromAppointment } from "@/lib/google/events";
+import { APPOINTMENT_MARKER, busyBlocksFromEvents, eventFromAppointment, eventIdForAppointment } from "@/lib/google/events";
 import { decodeState, encodeState } from "@/lib/google/oauth";
 import { SendError } from "@/lib/notify/errors";
-import { appointmentReminder, emailHtml, vaccineBoosterReminder } from "@/lib/notify/messages";
+import { appointmentConfirmation, appointmentReminder, emailHtml, vaccineBoosterReminder } from "@/lib/notify/messages";
 import { verifyTwilioSignature } from "@/lib/notify/twilio-signature";
 import { readUnsubscribeToken, unsubscribeToken } from "@/lib/notify/unsubscribe";
 import { type ChannelConfig, dispatchDueReminders, type ReminderRow, type Senders, skipReason } from "@/lib/reminders/dispatch";
@@ -129,6 +129,12 @@ describe("Google Calendar mapping", () => {
   });
 });
 
+it("derives a valid, stable Google event id from the appointment", () => {
+  const id = eventIdForAppointment("D0000000-0000-4000-8000-00000000000a");
+  expect(id).toMatch(/^[a-v0-9]{5,1024}$/);
+  expect(id).toBe(eventIdForAppointment("d0000000-0000-4000-8000-00000000000a"));
+});
+
 describe("reminder texts", () => {
   const base = {
     clinicName: "Clínica Demo", clinicPhone: "(11) 3333-4444", clinicAddress: "Rua A, 1", tutorName: "Carla Mendes",
@@ -143,6 +149,14 @@ describe("reminder texts", () => {
     expect(m.sms).toContain("Responda SAIR");
     expect(m.sms.length).toBeLessThanOrEqual(160 * 2);
     expect(m.templateParams).toEqual(["Carla", "Thor", "Castração", "terça-feira, 15/12/2026", "08:00", "Clínica Demo"]);
+  });
+
+  it("renders confirmations with the same template variables as reminders", () => {
+    const startsAt = new Date("2026-12-15T08:00:00-03:00");
+    const m = appointmentConfirmation({ ...base, startsAt });
+    expect(m.subject).toBe("Agendamento confirmado: Castração de Thor em terça-feira, 15/12/2026, às 08:00");
+    expect(m.text).toContain("Preparo: Jejum de 12 horas");
+    expect(m.templateParams).toEqual(appointmentReminder({ ...base, startsAt }).templateParams);
   });
 
   it("uses 'hoje' for same-day reminders", () => {
@@ -179,7 +193,7 @@ function row(over: Partial<ReminderRow> = {}): ReminderRow {
     tutors: { id: "t1", name: "Carla Mendes", email: "carla@example.com", phone_e164: "+5511988887777", reminders_opt_out: false, whatsapp_opt_in: true },
     appointments: { starts_at: "2026-12-15T08:00:00-03:00", status: "confirmed", pets: { name: "Thor" }, services: { name: "Consulta", preparation: null }, veterinarians: { name: "Dra. Ana" } },
     vaccinations: null,
-    clinics: { name: "Clínica Demo", slug: "demo", phone_e164: null, address: null, timezone: TZ },
+    clinics: { name: "Clínica Demo", slug: "demo", phone_e164: null, address: null, timezone: TZ, active: true },
     ...over,
   };
 }
@@ -188,6 +202,7 @@ const cfg: ChannelConfig = { emailEnabled: true, smsEnabled: true, whatsapp: { s
 
 describe("skipReason", () => {
   it("sends a valid reminder", () => expect(skipReason(row(), cfg, NOW)).toBeNull());
+  it("skips suspended clinics", () => expect(skipReason(row({ clinics: { ...row().clinics!, active: false } }), cfg, NOW)).toMatch(/suspensa/));
   it("skips opted-out tutors", () => expect(skipReason(row({ tutors: { ...row().tutors!, reminders_opt_out: true } }), cfg, NOW)).toMatch(/não receber/));
   it("skips cancelled or past appointments", () => {
     expect(skipReason(row({ appointments: { ...row().appointments!, status: "cancelled" } }), cfg, NOW)).toMatch(/não está ativo/);
@@ -206,6 +221,7 @@ describe("skipReason", () => {
 function fakeDb(rows: ReminderRow[], integration: Record<string, unknown> | null) {
   const updates: Array<{ id: string; patch: any }> = [];
   const attempts = new Map(rows.map((r) => [r.id, r.attempts]));
+  const claimedAt = new Map<string, string | null>();
   const db = {
     from(table: string) {
       const q: any = { table, filters: {} as Record<string, unknown>, patch: null, wantsRows: false };
@@ -213,11 +229,17 @@ function fakeDb(rows: ReminderRow[], integration: Record<string, unknown> | null
         get(target, prop) {
           if (prop === "then") {
             return (resolve: (v: unknown) => void) => {
-              if (table === "reminders" && !target.patch) return resolve({ data: rows, error: null });
+              if (table === "reminders" && !target.patch) {
+                const free = rows.filter((r) => !target.usesLease || !claimedAt.get(r.id));
+                return resolve({ data: free.map((r) => ({ ...r, attempts: attempts.get(r.id) })), error: null });
+              }
               if (table === "reminders" && target.patch && "attempts" in target.patch && target.wantsRows) {
                 const id = target.filters.id as string;
                 const ok = attempts.get(id) === target.filters.attempts;
-                if (ok) attempts.set(id, target.patch.attempts);
+                if (ok) {
+                  attempts.set(id, target.patch.attempts);
+                  claimedAt.set(id, target.patch.claimed_at ?? null);
+                }
                 return resolve({ data: ok ? [{ id }] : [], error: null });
               }
               if (table === "reminders" && target.patch) {
@@ -230,6 +252,7 @@ function fakeDb(rows: ReminderRow[], integration: Record<string, unknown> | null
           return (...args: any[]) => {
             if (prop === "update") target.patch = args[0];
             if (prop === "eq") target.filters[args[0]] = args[1];
+            if (prop === "or" && String(args[0]).includes("claimed_at")) target.usesLease = true;
             if (prop === "select" && target.patch) target.wantsRows = true;
             return chain;
           };
@@ -293,9 +316,24 @@ describe("dispatchDueReminders", () => {
   it("does not send a reminder another run already claimed", async () => {
     const { db } = fakeDb([row({ id: "r1", attempts: 0 })], integration);
     // Simulate another worker having claimed it first.
-    await db.from("reminders").update({ attempts: 1 }).eq("id", "r1").eq("status", "pending").eq("attempts", 0).select("id");
+    await db.from("reminders").update({ attempts: 1, claimed_at: NOW.toISOString() }).eq("id", "r1").eq("status", "pending").eq("attempts", 0).select("id");
     const s = senders();
     expect(await dispatchDueReminders(db, s, NOW)).toEqual({ sent: 0, skipped: 0, failed: 0, retrying: 0 });
     expect(s.calls).toEqual([]);
+  });
+
+  it("does not send twice when a second run starts while the first is still sending", async () => {
+    const { db } = fakeDb([row()], integration);
+    const s = senders();
+    const second = senders();
+    const slow: Senders = {
+      ...s,
+      email: async (p) => {
+        await dispatchDueReminders(db, second, NOW);
+        await s.email(p);
+      },
+    };
+    await dispatchDueReminders(db, slow, NOW);
+    expect([...s.calls, ...second.calls]).toHaveLength(1);
   });
 });

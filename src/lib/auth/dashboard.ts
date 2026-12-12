@@ -31,14 +31,18 @@ export const getDashboardContext = cache(async (): Promise<DashboardContext> => 
 
   const { data: member } = await supabase
     .from("clinic_members")
-    .select("clinic_id, role, clinics(name, slug, timezone)")
+    .select("clinic_id, role, clinics(name, slug, timezone, active)")
     .eq("user_id", user.id)
     .order("created_at")
     .limit(1)
     .maybeSingle();
-  if (!member) redirect("/painel/entrar?erro=sem-clinica");
+  if (!member) {
+    const { data: platformAdmin } = await supabase.from("platform_admins").select("user_id").eq("user_id", user.id).maybeSingle();
+    redirect(platformAdmin ? "/plataforma" : "/painel/entrar?erro=sem-clinica");
+  }
 
-  const clinic = member.clinics as unknown as { name: string; slug: string; timezone: string };
+  const clinic = member.clinics as unknown as { name: string; slug: string; timezone: string; active: boolean };
+  if (!clinic.active) redirect("/painel/entrar?erro=clinica-suspensa");
   const { data: vet } = await supabase
     .from("veterinarians")
     .select("id")

@@ -65,6 +65,26 @@ export function appointmentReminder(i: AppointmentReminderInput): RenderedMessag
   };
 }
 
+/** Sent when an appointment is confirmed or moved to another time. */
+export function appointmentConfirmation(i: AppointmentReminderInput): RenderedMessage {
+  const w = whenLabel(i.startsAt, i.timezone, i.now);
+  const lines = [
+    `Olá, ${firstName(i.tutorName)}! Agendamento confirmado na ${i.clinicName}: ${i.serviceName} de ${i.petName}, ${w.day}, às ${w.time}, com ${i.vetName}.`,
+    i.preparation ? `Preparo: ${i.preparation}` : null,
+    i.clinicAddress ? `Endereço: ${i.clinicAddress}` : null,
+    i.clinicPhone ? `Para remarcar ou cancelar, fale com a clínica: ${i.clinicPhone}.` : null,
+  ];
+  return {
+    subject: `Agendamento confirmado: ${i.serviceName} de ${i.petName} em ${w.day}, às ${w.time}`,
+    text: lines.filter(Boolean).join("\n"),
+    sms:
+      `${i.clinicName}: confirmado ${i.serviceName} de ${i.petName}, ${w.day}, às ${w.time}.` +
+      (i.preparation ? ` Preparo: ${i.preparation}.` : "") +
+      " Responda SAIR para não receber mensagens.",
+    templateParams: [firstName(i.tutorName), i.petName, i.serviceName, w.day, w.time, i.clinicName],
+  };
+}
+
 export function vaccineBoosterReminder(i: VaccineBoosterInput): RenderedMessage {
   const due = i.dueOn.split("-").reverse().join("/");
   const contact = i.clinicPhone ? ` ou pelo telefone ${i.clinicPhone}` : "";

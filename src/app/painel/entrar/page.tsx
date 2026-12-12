@@ -4,13 +4,18 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 
+const ERRORS: Record<string, string> = {
+  "sem-clinica": "Seu usuário não está vinculado a nenhuma clínica.",
+  "clinica-suspensa": "O acesso desta clínica está suspenso. Fale com o suporte da plataforma.",
+};
+
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(
-    params.get("erro") === "sem-clinica" ? "Seu usuário não está vinculado a nenhuma clínica." : null,
+    ERRORS[params.get("erro") ?? ""] ?? null,
   );
   const [busy, setBusy] = useState(false);
 

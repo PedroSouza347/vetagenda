@@ -57,7 +57,8 @@ Staff bookings and reschedules from the dashboard go through the same
 availability engine as the assistant; staff only skip the minimum lead time and
 the booking horizon.
 
-Demo data: clinic slug `demo`, admin login `admin@demo.vet` / `demo-admin-123`
+Demo data: clinic slug `demo`, admin login `admin@demo.vet` / `demo-admin-123`,
+platform super admin `plataforma@demo.vet` / `demo-plataforma-123` (opens `/plataforma`)
 (local only), two vets, nine services, rooms and four hospital beds.
 
 ## Integrations
@@ -67,12 +68,13 @@ Demo data: clinic slug `demo`, admin login `admin@demo.vet` / `demo-admin-123`
 | `GET/POST /api/webhooks/whatsapp` | Meta webhook: verify-token handshake, `X-Hub-Signature-256` check, one assistant conversation per sender (12h idle window), `SAIR` opt-out, idempotent by message id |
 | `POST /api/webhooks/twilio/sms` | Inbound SMS (signature-checked): `SAIR` opts the number out of reminders |
 | `GET /api/integrations/google/start?vet=` · `/callback` | Per-vet Google OAuth (signed state bound to a cookie nonce, offline access); tokens stored encrypted |
-| `GET /api/cron/reminders` | Sends due reminders (claims each row first; retries transient failures up to 3 times) |
+| `GET /api/cron/reminders` | Sends due reminders (leases each row to one run; retries transient failures up to 3 times) |
 | `GET /api/cron/google` | Pushes changed appointments to each vet's calendar and refreshes busy blocks from it; marks revoked access |
 | `/lembretes/sair?t=` | Signed opt-out page linked from reminder emails (POST to confirm) |
 
 Cron endpoints require `Authorization: Bearer $CRON_SECRET`; [vercel.json](vercel.json)
-schedules them on Vercel. Reminders are created by database triggers (24h and 2h
+schedules them on Vercel. Reminders are created by database triggers (a
+confirmation when an appointment is confirmed or moved, 24h and 2h
 before by default, configurable per clinic; vaccine boosters 7 days before the due
 date), so every write path schedules them the same way. Trigger tests:
 

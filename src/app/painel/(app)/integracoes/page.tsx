@@ -34,8 +34,9 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
               slotStepMinutes: clinic.slot_step_minutes,
               minBookingLeadMinutes: clinic.min_booking_lead_minutes,
               minCancelNoticeMinutes: clinic.min_cancel_notice_minutes,
-              reminderOffsetsHours: (clinic.reminder_offsets_minutes as number[]).map((m) => String(m / 60).replace(".", ",")).join(", "),
+              reminderOffsetsHours: (clinic.reminder_offsets_minutes as number[]).map((m) => String(m / 60)).join(", "),
               autoConfirm: clinic.auto_confirm_assistant_bookings,
+              notifyOnConfirmation: clinic.notify_on_confirmation,
             }}
           />
         )}
@@ -56,10 +57,14 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         <details className="mt-3 text-sm">
           <summary className="cursor-pointer font-semibold">Modelos de mensagem do WhatsApp</summary>
           <p className="mt-2 max-w-prose text-ink-soft">
-            Lembretes pelo WhatsApp usam modelos aprovados pela Meta, com estes nomes e variáveis na ordem indicada.
+            Confirmações e lembretes pelo WhatsApp usam modelos aprovados pela Meta, com estes nomes e variáveis na ordem indicada.
             Mensagens de texto livre só são enviadas como resposta, dentro de 24 horas da última mensagem do tutor.
           </p>
           <ul className="mt-2 list-disc pl-5">
+            <li>
+              <code>{(templates as Record<string, { name: string }> | null)?.confirmation?.name ?? "confirmacao_agendamento"}</code>: tutor,
+              pet, serviço, dia, horário, clínica
+            </li>
             <li>
               <code>{(templates as Record<string, { name: string }> | null)?.reminder?.name ?? "lembrete_agendamento"}</code>: tutor, pet,
               serviço, dia, horário, clínica

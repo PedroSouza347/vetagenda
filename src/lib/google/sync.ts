@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptSecret, encryptSecret } from "@/lib/util/crypto";
-import { type AppointmentForEvent, busyBlocksFromEvents, eventFromAppointment } from "./events";
+import { type AppointmentForEvent, busyBlocksFromEvents, eventFromAppointment, eventIdForAppointment } from "./events";
 import { GrantRevokedError, refreshAccessToken } from "./oauth";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -61,8 +61,14 @@ class CalendarClient {
 
   private cal = () => encodeURIComponent(this.conn.calendar_id);
 
-  insertEvent(event: unknown) {
-    return this.request("POST", `calendars/${this.cal()}/events`, event);
+  /** Creates the event, or updates it when that id already exists (concurrent push, or deleted in Google). */
+  async upsertEvent(eventId: string, event: object) {
+    try {
+      return await this.request("POST", `calendars/${this.cal()}/events`, { id: eventId, ...event });
+    } catch (e) {
+      if (e instanceof GoogleApiError && e.status === 409) return this.updateEvent(eventId, event);
+      throw e;
+    }
   }
   updateEvent(eventId: string, event: unknown) {
     return this.request("PUT", `calendars/${this.cal()}/events/${encodeURIComponent(eventId)}`, event);
@@ -185,17 +191,23 @@ export async function runGoogleSync(db: SupabaseClient, opts: { clinicId?: strin
             throw e;
           });
         }
-        saved ??= await current.insertEvent(event);
+        saved ??= await current.upsertEvent(eventIdForAppointment(a.id), event);
         eventId = saved.id;
         eventVet = a.vet_id;
         report.pushed++;
       }
       // Only clear the flag if the row did not change meanwhile.
-      await db
+      const { data: cleared, error: saveErr } = await db
         .from("appointments")
         .update({ google_event_id: eventId, google_event_vet_id: eventVet, google_sync_needed: false, google_synced_at: new Date().toISOString() })
         .eq("id", a.id)
-        .eq("updated_at", a.updated_at);
+        .eq("updated_at", a.updated_at)
+        .select("id");
+      if (saveErr) throw saveErr;
+      if (!cleared?.length) {
+        // Changed while syncing: still record where the event is, so the next pass can move or delete it.
+        await db.from("appointments").update({ google_event_id: eventId, google_event_vet_id: eventVet }).eq("id", a.id).eq("google_sync_needed", true);
+      }
     } catch (e) {
       report.errors++;
       failed.add(using);

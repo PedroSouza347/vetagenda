@@ -18,9 +18,17 @@ export interface AppointmentForEvent {
   dashboardUrl: string;
 }
 
+/**
+ * Event id derived from the appointment, so inserting the same appointment twice
+ * (the push after a booking overlapping the scheduled job) conflicts instead of
+ * duplicating. UUID hex digits are within Google's allowed id alphabet (0-9, a-v).
+ */
+export const eventIdForAppointment = (appointmentId: string) => appointmentId.replace(/-/g, "").toLowerCase();
+
 export function eventFromAppointment(a: AppointmentForEvent) {
   const pending = a.status === "pending" ? " (aguardando confirmação)" : "";
   return {
+    status: "confirmed", // also restores an event the vet deleted
     summary: `${a.petName}: ${a.serviceName}${pending}`,
     description: [`Tutor: ${a.tutorFirstName}`, a.notes ? `Motivo: ${a.notes}` : null, `Abrir na agenda: ${a.dashboardUrl}`]
       .filter(Boolean)

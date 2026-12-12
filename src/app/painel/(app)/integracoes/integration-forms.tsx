@@ -37,12 +37,16 @@ export function ClinicSettingsForm({ initial }: { initial: Parameters<typeof sav
       <div><label className="label" htmlFor="c-lead">Antecedência mínima para agendar (min)</label><input id="c-lead" type="number" min={0} className="field" value={f.minBookingLeadMinutes} onChange={set("minBookingLeadMinutes", true)} /></div>
       <div><label className="label" htmlFor="c-cancel">Antecedência mínima para cancelar pelo assistente (min)</label><input id="c-cancel" type="number" min={0} className="field" value={f.minCancelNoticeMinutes} onChange={set("minCancelNoticeMinutes", true)} /></div>
       <div className="sm:col-span-2">
-        <label className="label" htmlFor="c-rem">Lembretes (horas antes, separadas por vírgula)</label>
+        <label className="label" htmlFor="c-rem">Lembretes (horas antes, separadas por vírgula; use ponto para meia hora, como 1.5)</label>
         <input id="c-rem" className="field max-w-60" value={f.reminderOffsetsHours} onChange={set("reminderOffsetsHours")} />
       </div>
       <label className="flex items-center gap-2 sm:col-span-2">
         <input type="checkbox" className="size-4 accent-collar" checked={f.autoConfirm} onChange={set("autoConfirm")} />
         Confirmar automaticamente os agendamentos feitos pelo assistente
+      </label>
+      <label className="flex items-center gap-2 sm:col-span-2">
+        <input type="checkbox" className="size-4 accent-collar" checked={f.notifyOnConfirmation} onChange={set("notifyOnConfirmation")} />
+        Avisar o tutor quando um agendamento é confirmado ou remarcado
       </label>
       <div className="flex items-center gap-3 sm:col-span-2">
         <button type="submit" className="btn-primary" disabled={pending}>Salvar configurações</button>

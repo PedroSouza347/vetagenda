@@ -619,6 +619,7 @@ export async function saveClinicSettingsAction(input: {
   minCancelNoticeMinutes: number;
   reminderOffsetsHours: string;
   autoConfirm: boolean;
+  notifyOnConfirmation: boolean;
 }): Promise<ActionResult> {
   try {
     const p = z
@@ -633,12 +634,13 @@ export async function saveClinicSettingsAction(input: {
         minCancelNoticeMinutes: z.number().int().min(0).max(10080),
         reminderOffsetsHours: z.string().max(60),
         autoConfirm: z.boolean(),
+        notifyOnConfirmation: z.boolean(),
       })
       .parse(input);
     const offsets = p.reminderOffsetsHours
       .split(/[,;\s]+/)
       .filter(Boolean)
-      .map((h) => Math.round(Number(h.replace(",", ".")) * 60));
+      .map((h) => Math.round(Number(h) * 60));
     if (offsets.some((m) => !Number.isFinite(m) || m <= 0 || m > 30 * 24 * 60)) {
       return { ok: false, error: "Lembretes: informe horas separadas por vírgula, por exemplo 24, 2." };
     }
@@ -657,6 +659,7 @@ export async function saveClinicSettingsAction(input: {
         min_cancel_notice_minutes: p.minCancelNoticeMinutes,
         reminder_offsets_minutes: [...new Set(offsets)].sort((a, b) => b - a),
         auto_confirm_assistant_bookings: p.autoConfirm,
+        notify_on_confirmation: p.notifyOnConfirmation,
       })
       .eq("id", ctx.clinicId);
     if (error) throw error;

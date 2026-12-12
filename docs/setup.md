@@ -135,14 +135,33 @@ curl -fsS https://<your-app>/api/cron/google    -H "Authorization: Bearer $CRON_
 ```
 
 Each call returns a JSON summary, for example
-`{"sent":3,"skipped":1,"failed":0,"retrying":0}`. Reminders are claimed before
-sending, so overlapping runs never send the same reminder twice. A reminder
+`{"sent":3,"skipped":1,"failed":0,"retrying":0}`. Each reminder is leased
+to one run while it is sent, so overlapping runs do not pick the same one. If a
+run crashes, its reminders are retried after 15 minutes; a message that went out
+just before the crash can then repeat. A reminder
 more than 6 hours late is skipped instead of sent out of context, so long
 scheduler outages do not produce a burst of stale messages.
 
 ## 6. Add a clinic
 
-There is no self-service sign-up in this version. Onboard each clinic with the
+There is no self-service sign-up in this version. Platform super admins manage
+clinics at `/plataforma`: create a clinic with its first admin, set the plan and
+subscription status, and suspend or reactivate it. Suspending takes the public
+page, dashboard, WhatsApp and reminders offline and keeps the data.
+
+To make yourself a super admin, create a user in Supabase (Authentication →
+Users → Add user) and run in the SQL editor:
+
+```sql
+insert into public.platform_admins (user_id)
+select id from auth.users where email = 'you@example.com';
+```
+
+Use an account that belongs to no clinic: signing in then opens `/plataforma`.
+A clinic created there starts empty, and its admin adds vets, logins, rooms,
+services and hours in the dashboard.
+
+To create a clinic with a starter setup in one go, use the
 script, from a trusted machine with the production variables in a local env
 file:
 
@@ -170,9 +189,9 @@ Then, signed in as the clinic admin:
    cancellation notice, reminder hours, auto-confirmation), channels.
 4. Share the public page `https://<your-app>/c/<slug>`.
 
-Adding staff to an existing clinic: create the user in Supabase
-(Authentication → Users → Add user), then insert a `clinic_members` row with
-role `staff` or `veterinarian` (and set `veterinarians.user_id` for a vet).
+The clinic admin manages vets, rooms, beds and logins under **Equipe e salas**:
+each new login gets a temporary password, shown once. A vet or room with future
+bookings cannot be deactivated until those are moved or cancelled.
 
 ## 7. Assistant (Anthropic)
 
@@ -261,6 +280,17 @@ phone number ID.
    category **Utility**, language **Portuguese (BR)**. Reminders start new
    conversations, which WhatsApp only allows with approved templates. The names
    and variable order must be these:
+
+   `confirmacao_agendamento` (6 variables)
+
+   ```text
+   Olá, {{1}}! Agendamento confirmado: {{3}} de {{2}} em {{4}}, às {{5}}, na {{6}}.
+   Precisa remarcar ou cancelar? É só responder esta mensagem.
+   ```
+
+   Variables: the same as `lembrete_agendamento`. Sent when an appointment is
+   confirmed or moved, unless the clinic turns it off. Not sent on WhatsApp for
+   bookings made in the WhatsApp chat, where the assistant already confirmed.
 
    `lembrete_agendamento` (6 variables)
 

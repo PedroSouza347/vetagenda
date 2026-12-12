@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { appointmentReminder, emailHtml, type RenderedMessage, vaccineBoosterReminder } from "@/lib/notify/messages";
+import { appointmentConfirmation, appointmentReminder, emailHtml, type RenderedMessage, vaccineBoosterReminder } from "@/lib/notify/messages";
 import { SendError } from "@/lib/notify/errors";
 import type { WhatsAppSender } from "@/lib/notify/senders";
 import { unsubscribeUrl } from "@/lib/notify/unsubscribe";
@@ -8,6 +8,8 @@ import { decryptSecret } from "@/lib/util/crypto";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export const MAX_ATTEMPTS = 3;
+/** A claimed reminder belongs to one run. Longer than the job can run, so it only expires after a crash. */
+const LEASE_MS = 15 * 60 * 1000;
 
 export interface Senders {
   email(p: { to: string; subject: string; text: string; html: string; unsubscribeUrl: string }): Promise<void>;
@@ -18,7 +20,7 @@ export interface Senders {
 export interface ReminderRow {
   id: string;
   clinic_id: string;
-  kind: "appointment" | "vaccine_booster";
+  kind: "appointment" | "appointment_confirmation" | "vaccine_booster";
   channel: "email" | "sms" | "whatsapp";
   send_at: string;
   attempts: number;
@@ -31,7 +33,7 @@ export interface ReminderRow {
     veterinarians: { name: string } | null;
   } | null;
   vaccinations: { vaccine_name: string; booster_due_on: string | null; pets: { name: string } | null } | null;
-  clinics: { name: string; slug: string; phone_e164: string | null; address: string | null; timezone: string } | null;
+  clinics: { name: string; slug: string; phone_e164: string | null; address: string | null; timezone: string; active: boolean } | null;
 }
 
 export interface ChannelConfig {
@@ -44,8 +46,9 @@ export interface ChannelConfig {
 export function skipReason(r: ReminderRow, cfg: ChannelConfig, now: Date): string | null {
   const t = r.tutors;
   if (!t || !r.clinics) return "tutor ou clínica não encontrado";
+  if (!r.clinics.active) return "clínica suspensa";
   if (t.reminders_opt_out) return "tutor pediu para não receber lembretes";
-  if (r.kind === "appointment") {
+  if (r.kind !== "vaccine_booster") {
     const a = r.appointments;
     if (!a || !["pending", "confirmed"].includes(a.status)) return "agendamento não está ativo";
     if (new Date(a.starts_at) <= now) return "horário do agendamento já passou";
@@ -64,9 +67,10 @@ export function skipReason(r: ReminderRow, cfg: ChannelConfig, now: Date): strin
 export function renderReminder(r: ReminderRow, now: Date): RenderedMessage {
   const c = r.clinics!;
   const t = r.tutors!;
-  if (r.kind === "appointment") {
+  if (r.kind !== "vaccine_booster") {
     const a = r.appointments!;
-    return appointmentReminder({
+    const render = r.kind === "appointment" ? appointmentReminder : appointmentConfirmation;
+    return render({
       clinicName: c.name,
       clinicPhone: c.phone_e164,
       clinicAddress: c.address,
@@ -122,7 +126,7 @@ const SELECT = `id, clinic_id, kind, channel, send_at, attempts,
   tutors(id, name, email, phone_e164, reminders_opt_out, whatsapp_opt_in),
   appointments(starts_at, status, pets(name), services(name, preparation), veterinarians(name)),
   vaccinations(vaccine_name, booster_due_on, pets(name)),
-  clinics(name, slug, phone_e164, address, timezone)`;
+  clinics(name, slug, phone_e164, address, timezone, active)`;
 
 /** Sends due reminders. Each one is claimed first, so overlapping runs do not send twice. */
 export async function dispatchDueReminders(db: SupabaseClient, senders: Senders, now = new Date(), limit = 100): Promise<DispatchReport> {
@@ -132,6 +136,7 @@ export async function dispatchDueReminders(db: SupabaseClient, senders: Senders,
     .select(SELECT)
     .eq("status", "pending")
     .lte("send_at", now.toISOString())
+    .or(`claimed_at.is.null,claimed_at.lt.${new Date(now.getTime() - LEASE_MS).toISOString()}`)
     .order("send_at")
     .limit(limit);
   if (error) throw error;
@@ -140,7 +145,7 @@ export async function dispatchDueReminders(db: SupabaseClient, senders: Senders,
   for (const row of (data ?? []) as unknown as ReminderRow[]) {
     const { data: claimed } = await db
       .from("reminders")
-      .update({ attempts: row.attempts + 1 })
+      .update({ attempts: row.attempts + 1, claimed_at: new Date().toISOString() })
       .eq("id", row.id)
       .eq("status", "pending")
       .eq("attempts", row.attempts)
@@ -166,7 +171,7 @@ export async function dispatchDueReminders(db: SupabaseClient, senders: Senders,
       } else if (row.channel === "sms") {
         await senders.sms({ to: tutor.phone_e164, body: msg.sms });
       } else {
-        const key = row.kind === "appointment" ? "reminder" : "vaccine_booster";
+        const key = { appointment: "reminder", appointment_confirmation: "confirmation", vaccine_booster: "vaccine_booster" }[row.kind];
         const template = cfg.whatsapp!.templates[key];
         if (!template) throw new SendError(`Modelo de WhatsApp "${key}" não configurado`, false);
         await senders.whatsappTemplate(cfg.whatsapp!.sender, tutor.phone_e164, template, msg.templateParams);
@@ -178,8 +183,9 @@ export async function dispatchDueReminders(db: SupabaseClient, senders: Senders,
       const finalFailure = !retryable || row.attempts + 1 >= MAX_ATTEMPTS;
       await db
         .from("reminders")
-        .update({ status: finalFailure ? "failed" : "pending", last_error: (e instanceof Error ? e.message : String(e)).slice(0, 500) })
-        .eq("id", row.id);
+        .update({ status: finalFailure ? "failed" : "pending", last_error: (e instanceof Error ? e.message : String(e)).slice(0, 500), claimed_at: null })
+        .eq("id", row.id)
+        .eq("status", "pending"); // keep a cancellation that happened while sending
       if (finalFailure) report.failed++;
       else report.retrying++;
     }
