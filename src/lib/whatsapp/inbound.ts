@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { anthropicModelClient, runAssistantTurn } from "@/lib/assistant/runtime";
+import { assistantModel } from "@/lib/assistant/demo";
+import { runAssistantTurn } from "@/lib/assistant/runtime";
 import { SupabaseBookingRepository } from "@/lib/booking/supabase-repository";
 import { ConversationStore } from "@/lib/conversations/store";
 import { googleConfigured } from "@/lib/google/oauth";
@@ -123,7 +124,7 @@ async function answerBatch(db: SupabaseClient, { clinicId, sender, from }: Waiti
       userText: text.slice(0, 4000),
     },
     {
-      model: anthropicModelClient(),
+      model: assistantModel(),
       conversations,
       repo,
       modelId: process.env.ASSISTANT_MODEL || undefined,

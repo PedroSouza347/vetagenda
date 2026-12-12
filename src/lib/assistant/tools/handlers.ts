@@ -139,10 +139,12 @@ const handlers: { [N in ToolName]: Handler<N> } = {
 
   async find_tutor_by_phone(input, ctx) {
     if (!ctx.verifiedPhone) throw new BookingError("phone_not_verified");
-    const requested = normalizePhone(input.phone);
-    if (!requested) throw new BookingError("validation", "invalid_phone");
-    // The model cannot look up anyone other than the verified caller.
-    if (requested !== ctx.verifiedPhone) throw new BookingError("forbidden");
+    if (input.phone) {
+      const requested = normalizePhone(input.phone);
+      if (!requested) throw new BookingError("validation", "invalid_phone");
+      // The model cannot look up anyone other than the verified caller.
+      if (requested !== ctx.verifiedPhone) throw new BookingError("forbidden");
+    }
     const tutor = await ctx.repo.findTutorByPhone(ctx.clinicId, ctx.verifiedPhone);
     if (!tutor) return { found: false };
     const pets = await ctx.repo.listPets(ctx.clinicId, tutor.id);

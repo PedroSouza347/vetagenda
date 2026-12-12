@@ -49,9 +49,11 @@ npm run dev                       # http://localhost:3000/c/demo (public page), 
 ```
 
 With `DEV_PHONE_VERIFICATION=true` (ignored in production) the phone check on
-the public page accepts the code `123456`, so you can test without Twilio. The
-assistant needs `ANTHROPIC_API_KEY`; without it the chat answers with a
-friendly error.
+the public page accepts the code `123456`, so you can test without Twilio. Without
+`ANTHROPIC_API_KEY`, the chat runs a scripted demo in development: prices, free
+times, booking and listing are real, through the same tools as the AI. Try it
+with the example tutor, phone `(11) 98888-7777`. In production there is no demo;
+without a key the chat answers with a friendly error.
 
 Staff bookings and reschedules from the dashboard go through the same
 availability engine as the assistant; staff only skip the minimum lead time and

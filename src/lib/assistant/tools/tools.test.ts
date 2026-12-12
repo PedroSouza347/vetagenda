@@ -134,6 +134,11 @@ describe("tutor identification and registration", () => {
     expect(!r.ok && r.error.code).toBe("forbidden");
   });
 
+  it("uses the verified phone when the model does not know it", async () => {
+    await registerThor();
+    expect(data(await executeTool("find_tutor_by_phone", {}, ctx())).pets[0].name).toBe("Thor");
+  });
+
   it("normalizes Brazilian numbers when matching", async () => {
     expect(data(await executeTool("find_tutor_by_phone", { phone: "(11) 98888-7777" }, ctx())).found).toBe(false);
   });
