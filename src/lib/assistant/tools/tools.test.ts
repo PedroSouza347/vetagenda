@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryBookingRepository } from "@/lib/booking/memory-repository";
 import { BookingService } from "@/lib/booking/service";
-import type { Clinic, Service } from "@/lib/booking/types";
+import { BookingError, type Clinic, type Service } from "@/lib/booking/types";
 import { type ToolContext, type ToolResult, executeTool } from "./handlers";
 import { toolDefinitions } from "./schemas";
 
@@ -257,6 +257,22 @@ describe("create / reschedule / cancel", () => {
     );
     expect(!r.ok && r.error.code).toBe("slot_taken");
     expect(repo.appointments).toHaveLength(1);
+  });
+
+  it("does not hand the model database details about the other booking", async () => {
+    const petId = await registerThor();
+    repo.bookAppointment = async () => {
+      throw new BookingError("slot_taken", "conflicting key value violates exclusion constraint", {
+        detail: "Key (vet_id, tstzrange) conflicts with existing key",
+      });
+    };
+    const r = await executeTool(
+      "create_appointment",
+      { service_id: SVC_CONSULT, pet_id: petId, starts_at: "2026-12-14T08:00:00-03:00", vet_id: VET_A },
+      ctx(),
+    );
+    expect(!r.ok && r.error.code).toBe("slot_taken");
+    expect(JSON.stringify(r)).not.toMatch(/conflict|constraint/);
   });
 
   it("assigns the second room when two vets book the same time", async () => {

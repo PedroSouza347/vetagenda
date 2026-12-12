@@ -338,10 +338,9 @@ export async function executeTool(name: string, rawInput: unknown, ctx: ToolCont
     return { ok: true, data: await handler(parsed.data as never, ctx, now) };
   } catch (e) {
     if (e instanceof BookingError) {
-      return {
-        ok: false,
-        error: { code: e.code, message: ERROR_MESSAGES[e.code], details: e.details ?? (e.message !== e.code ? e.message : undefined) },
-      };
+      // On a conflict, Postgres describes the other booking: keep that out of the conversation.
+      const details = e.code === "slot_taken" ? undefined : (e.details ?? (e.message !== e.code ? e.message : undefined));
+      return { ok: false, error: { code: e.code, message: ERROR_MESSAGES[e.code], details } };
     }
     console.error(`[tool:${name}]`, e);
     return { ok: false, error: { code: "internal_error", message: ERROR_MESSAGES.internal_error } };
