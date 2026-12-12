@@ -204,7 +204,8 @@ The assistant only changes data through its eight booking tools, and every tool
 runs through the availability engine and the database constraints. Requests
 use prompt caching for the fixed instructions, and a server-side fallback
 answers if the main model declines a message. Without a key the chat replies
-with a friendly error and the rest of the app keeps working.
+with a friendly error and the rest of the app keeps working. (In local
+development it runs a scripted demo instead.)
 
 ## 8. SMS and phone verification (Twilio)
 

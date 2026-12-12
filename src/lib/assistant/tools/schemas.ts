@@ -22,7 +22,8 @@ export const findTutorByPhoneInput = z
       .string()
       .min(8)
       .max(20)
-      .describe("Phone number of the tutor. Must match the phone verified for this conversation."),
+      .nullish()
+      .describe("Leave out: the phone verified for this conversation is used. If given, it must match that phone."),
   })
   .strict();
 

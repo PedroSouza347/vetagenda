@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { anthropicModelClient, runAssistantTurn } from "@/lib/assistant/runtime";
+import { assistantModel } from "@/lib/assistant/demo";
+import { runAssistantTurn } from "@/lib/assistant/runtime";
 import { kickGoogleSync } from "@/lib/google/kick";
 import { currentConversation, jsonError, publicContext } from "@/lib/public/context";
 import { rateLimit } from "@/lib/rate-limit";
@@ -40,7 +41,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ slug: s
       userText: parsed.data.message,
     },
     {
-      model: anthropicModelClient(),
+      model: assistantModel(),
       conversations,
       repo,
       modelId: process.env.ASSISTANT_MODEL || undefined,
