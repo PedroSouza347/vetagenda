@@ -22,10 +22,16 @@ export async function loadWhatsAppSender(db: SupabaseClient, phoneNumberId: stri
     .maybeSingle();
   if (error) throw error;
   if (!data?.whatsapp_enabled || !data.whatsapp_access_token_enc) return null;
-  return {
-    clinicId: data.clinic_id,
-    sender: { phoneNumberId, accessToken: decryptSecret(data.whatsapp_access_token_enc) },
-  };
+  try {
+    return {
+      clinicId: data.clinic_id,
+      sender: { phoneNumberId, accessToken: decryptSecret(data.whatsapp_access_token_enc) },
+    };
+  } catch {
+    // One clinic's unreadable token must not make the webhook fail for the others.
+    console.error("whatsapp token unreadable: save it again in the dashboard", { clinicId: data.clinic_id });
+    return null;
+  }
 }
 
 /** A person with messages waiting at a clinic. */
